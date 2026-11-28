@@ -393,3 +393,60 @@ void TestEntryModel::testDatabaseDelete()
     delete modelTest;
     delete model;
 }
+
+void TestEntryModel::testTagsColumn()
+{
+    auto group = new Group();
+
+    auto entry1 = new Entry();
+    entry1->setGroup(group);
+    entry1->setTitle("Entry1");
+
+    auto entry2 = new Entry();
+    entry2->setGroup(group);
+    entry2->setTitle("Entry2");
+    entry2->setTags(QStringLiteral("alpha, gamma"));
+
+    auto entry3 = new Entry();
+    entry3->setGroup(group);
+    entry3->setTitle("Entry3");
+    entry3->setTags(QStringLiteral("beta"));
+
+    auto model = new EntryModel(this);
+    auto modelTest = new ModelTest(model, this);
+    model->setGroup(group);
+
+    QCOMPARE(model->columnCount(), EntryModel::Tags + 1);
+    QCOMPARE(model->headerData(EntryModel::Tags, Qt::Horizontal, Qt::DisplayRole).toString(), QStringLiteral("Tags"));
+    QCOMPARE(model->headerData(EntryModel::Tags, Qt::Horizontal, Qt::ToolTipRole).toString(),
+             QStringLiteral("Entry tags"));
+
+    QCOMPARE(model->data(model->index(0, EntryModel::Tags), Qt::DisplayRole).toString(), QString());
+    QCOMPARE(model->data(model->index(1, EntryModel::Tags), Qt::DisplayRole).toString(),
+             QStringLiteral("alpha, gamma"));
+    QCOMPARE(model->data(model->index(2, EntryModel::Tags), Qt::DisplayRole).toString(), QStringLiteral("beta"));
+    QCOMPARE(model->data(model->index(1, EntryModel::Tags), Qt::UserRole).toString(), QStringLiteral("alpha, gamma"));
+
+    QSignalSpy spyDataChanged(model, SIGNAL(dataChanged(QModelIndex, QModelIndex)));
+    entry1->setTags(QStringLiteral("銀行, 仕事"));
+    QCOMPARE(spyDataChanged.count(), 1);
+    QCOMPARE(model->data(model->index(0, EntryModel::Tags), Qt::DisplayRole).toString(),
+             QStringLiteral("仕事, 銀行"));
+
+    auto proxy = new SortFilterHideProxyModel(this);
+    proxy->setSourceModel(model);
+    proxy->setSortRole(Qt::UserRole);
+    proxy->setSortCaseSensitivity(Qt::CaseInsensitive);
+    proxy->sort(EntryModel::Tags, Qt::AscendingOrder);
+
+    QCOMPARE(proxy->data(proxy->index(0, EntryModel::Tags), Qt::DisplayRole).toString(),
+             QStringLiteral("alpha, gamma"));
+    QCOMPARE(proxy->data(proxy->index(1, EntryModel::Tags), Qt::DisplayRole).toString(), QStringLiteral("beta"));
+    QCOMPARE(proxy->data(proxy->index(2, EntryModel::Tags), Qt::DisplayRole).toString(),
+             QStringLiteral("仕事, 銀行"));
+
+    delete proxy;
+    delete modelTest;
+    delete model;
+    delete group;
+}

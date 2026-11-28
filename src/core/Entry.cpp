@@ -725,7 +725,9 @@ void Entry::setTags(const QString& tags)
     taglist = Tools::asSet(taglist).values();
     // Sort alphabetically
     taglist.sort();
-    set(m_data.tags, taglist);
+    if (set(m_data.tags, taglist)) {
+        emitDataChanged();
+    }
 }
 
 void Entry::addTag(const QString& tag)
@@ -737,7 +739,9 @@ void Entry::addTag(const QString& tag)
     if (!taglist.contains(cleanTag)) {
         taglist.append(cleanTag);
         taglist.sort();
-        set(m_data.tags, taglist);
+        if (set(m_data.tags, taglist)) {
+            emitDataChanged();
+        }
     }
 }
 
@@ -748,7 +752,9 @@ void Entry::removeTag(const QString& tag)
 
     auto taglist = m_data.tags;
     if (taglist.removeAll(tag) > 0) {
-        set(m_data.tags, taglist);
+        if (set(m_data.tags, taglist)) {
+            emitDataChanged();
+        }
     }
 }
 
