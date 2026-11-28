@@ -339,10 +339,35 @@ bool EntryView::setViewState(const QByteArray& state)
     // Reset to unsorted first (https://bugreports.qt.io/browse/QTBUG-86694)
     header()->setSortIndicator(-1, Qt::AscendingOrder);
     bool status = header()->restoreState(state);
+
+    // Detect incompatible or corrupted saved header states (e.g., older column count or Qt5 format)
+    if (status) {
+        int visibleCount = 0;
+        for (int col = 0; col < header()->count(); ++col) {
+            if (col == EntryModel::Accessed || header()->isSectionHidden(col)) {
+                continue;
+            }
+            ++visibleCount;
+            if (header()->sectionSize(col) <= 1) {
+                status = false;
+                break;
+            }
+        }
+        if (visibleCount == 0) {
+            status = false;
+        }
+    }
+
+    if (!status) {
+        resetViewToDefaults();
+        m_columnsNeedRelayout = !isVisible();
+        return false;
+    }
+
     resetFixedColumns();
     m_columnsNeedRelayout = state.isEmpty();
     onHeaderChanged();
-    return status;
+    return true;
 }
 
 /**

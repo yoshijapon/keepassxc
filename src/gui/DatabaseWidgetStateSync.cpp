@@ -115,18 +115,23 @@ void DatabaseWidgetStateSync::applyViewState()
     }
 
     m_blockUpdates = true;
+    bool restored = true;
 
     if (m_activeDbWidget->isSearchActive()) {
         if (!m_searchViewState.isEmpty()) {
-            m_activeDbWidget->setEntryViewState(m_searchViewState);
+            restored = m_activeDbWidget->setEntryViewState(m_searchViewState);
         }
     } else {
         if (!m_listViewState.isEmpty()) {
-            m_activeDbWidget->setEntryViewState(m_listViewState);
+            restored = m_activeDbWidget->setEntryViewState(m_listViewState);
         }
     }
 
     m_blockUpdates = false;
+
+    if (!restored) {
+        updateViewState();
+    }
 }
 
 void DatabaseWidgetStateSync::blockUpdates()
