@@ -1,0 +1,75 @@
+name: Build Windows (ZIP & MSI)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/tags-column-and-ime
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-2022
+    env:
+      VCPKG_DEFAULT_TRIPLET: x64-windows
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+          modules: 'qtimageformats'
+          cache: true
+
+      - name: Cache vcpkg binary archives
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\vcpkg-archives
+          key: vcpkg-x64-windows-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-x64-windows-
+
+      - name: Configure CMake
+        shell: pwsh
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}\vcpkg-archives
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:VCPKG_DEFAULT_BINARY_CACHE" | Out-Null
+          cmake -B build `
+            -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows `
+            -DCMAKE_PREFIX_PATH="$env:Qt6_DIR" `
+            -DWITH_BUILD_QT=OFF `
+            -DWITH_TESTS=OFF `
+            -DKPXC_FEATURE_DOCS=OFF `
+            -DKEEPASSXC_BUILD_TYPE=Release
+
+      - name: Build KeePassXC
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel
+
+      - name: Package ZIP and MSI with CPack
+        shell: pwsh
+        run: |
+          # Ensure WiX Toolset v3 is on PATH for CPack WIX generator
+          if ($env:WIX) {
+            $env:PATH = "$env:WIX\bin;$env:PATH"
+          }
+          cpack --config build/CPackConfig.cmake -C Release -G "ZIP;WIX" -B build/packages
+          Get-ChildItem build/packages
+
+      - name: Upload Windows ZIP and MSI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeePassXC-Windows-x64
+          path: |
+            build/packages/*.zip
+            build/packages/*.msi
+          if-no-files-found: error

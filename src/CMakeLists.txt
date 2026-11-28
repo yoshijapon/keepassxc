@@ -601,6 +601,13 @@ if(WIN32)
                 endif()
             endforeach()"
             COMPONENT Runtime)
+    elseif(VCPKG_INSTALLED_DIR)
+        install(CODE "
+            file(GLOB _vcpkg_dlls \"${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/*.dll\")
+            if(_vcpkg_dlls)
+                file(INSTALL \${_vcpkg_dlls} DESTINATION \"\${CMAKE_INSTALL_PREFIX}\")
+            endif()"
+            COMPONENT Runtime)
     endif()
 
     if(NOT VCPKG_INSTALLED_DIR)
