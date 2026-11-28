@@ -214,7 +214,6 @@ void EntryView::focusInEvent(QFocusEvent* event)
 void EntryView::displayGroup(Group* group)
 {
     m_model->setGroup(group);
-    header()->hideSection(EntryModel::ParentGroup);
     setFirstEntryActive();
     m_inSearchMode = false;
 }
@@ -222,14 +221,7 @@ void EntryView::displayGroup(Group* group)
 void EntryView::displaySearch(const QList<Entry*>& entries)
 {
     m_model->setEntries(entries);
-    header()->showSection(EntryModel::ParentGroup);
-
     setFirstEntryActive();
-
-    // Reset sort column to 'Group', overrides DatabaseWidgetStateSync
-    m_sortModel->sort(EntryModel::ParentGroup, Qt::AscendingOrder);
-    sortByColumn(EntryModel::ParentGroup, Qt::AscendingOrder);
-
     m_inSearchMode = true;
 }
 
@@ -385,7 +377,6 @@ void EntryView::showHeaderMenu(const QPoint& position)
         int columnIndex = action->data().toInt();
         action->setChecked(!isColumnHidden(columnIndex));
     }
-    actions[EntryModel::ParentGroup]->setVisible(inSearchMode());
 
     m_headerMenu->popup(mapToGlobal(position));
 }
@@ -416,10 +407,12 @@ void EntryView::toggleColumnVisibility(QAction* action)
             header()->resizeSection(columnIndex, header()->defaultSectionSize());
         }
         resetFixedColumns();
+        emit viewStateChanged();
         return;
     }
     if ((header()->count() - header()->hiddenSectionCount()) > 1) {
         header()->hideSection(columnIndex);
+        emit viewStateChanged();
         return;
     }
     action->setChecked(true);
@@ -491,11 +484,7 @@ void EntryView::resetFixedColumns()
 void EntryView::resetViewToDefaults()
 {
     // Reduce number of columns that are shown by default
-    if (m_inSearchMode) {
-        header()->showSection(EntryModel::ParentGroup);
-    } else {
-        header()->hideSection(EntryModel::ParentGroup);
-    }
+    header()->hideSection(EntryModel::ParentGroup);
     header()->showSection(EntryModel::Title);
     header()->showSection(EntryModel::Username);
     header()->showSection(EntryModel::Url);
@@ -524,14 +513,9 @@ void EntryView::resetViewToDefaults()
     header()->moveSection(header()->visualIndex(EntryModel::Paperclip), 1);
     header()->moveSection(header()->visualIndex(EntryModel::Totp), 2);
 
-    // Sort by title or group (depending on the mode)
+    // Sort by title
     m_sortModel->sort(EntryModel::Title, Qt::AscendingOrder);
     sortByColumn(EntryModel::Title, Qt::AscendingOrder);
-
-    if (m_inSearchMode) {
-        m_sortModel->sort(EntryModel::ParentGroup, Qt::AscendingOrder);
-        sortByColumn(EntryModel::ParentGroup, Qt::AscendingOrder);
-    }
 
     // The following call only relayouts reliably if the widget has been shown
     // already, so only do it if the widget is visible and let showEvent() handle
