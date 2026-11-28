@@ -2764,6 +2764,22 @@ This is definitely a bug, please report it to the developers.</source>
 <context>
     <name>DatabaseWidget</name>
     <message>
+        <source>All Entries</source>
+        <translation>すべてのエントリー</translation>
+    </message>
+    <message>
+        <source>Tags</source>
+        <translation>タグ</translation>
+    </message>
+    <message>
+        <source>Recycle Bin</source>
+        <translation>ゴミ箱</translation>
+    </message>
+    <message>
+        <source>Empty Recycle Bin</source>
+        <translation>ゴミ箱を空にする</translation>
+    </message>
+    <message>
         <source>Searches and Tags</source>
         <translation>検索とタグ</translation>
     </message>
@@ -4348,6 +4364,14 @@ Would you like to overwrite the existing attachment?</source>
 </context>
 <context>
     <name>EntryModel</name>
+    <message>
+        <source>Tags</source>
+        <translation>タグ</translation>
+    </message>
+    <message>
+        <source>Entry tags</source>
+        <translation>エントリーのタグ</translation>
+    </message>
     <message>
         <source>Ref: </source>
         <comment>Reference abbreviation</comment>
