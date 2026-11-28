@@ -29,6 +29,8 @@
 #include <QClipboard>
 #include <QCompleter>
 #include <QDebug>
+#include <QInputMethod>
+#include <QInputMethodEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScrollBar>
@@ -36,6 +38,7 @@
 #include <QStyleHints>
 #include <QStyleOptionFrame>
 #include <QTextLayout>
+#include <QtMath>
 
 #include <cassert>
 
@@ -274,7 +277,10 @@ struct TagsEdit::Impl
 
     template <class It> void calcEditorRect(QPoint& lt, size_t& row, QRect r, QFontMetrics const& fm, It it) const
     {
-        auto const text_w = fm.horizontalAdvance(text_layout.text());
+        int text_w = fm.horizontalAdvance(text_layout.text());
+        if (text_layout.lineCount() > 0) {
+            text_w = qMax(text_w, qCeil(text_layout.lineAt(0).naturalTextWidth()));
+        }
         auto const text_h = fm.height() + fm.leading();
         auto const w = tag_inner.left() + tag_inner.right();
         auto const h = tag_inner.top() + tag_inner.bottom();
@@ -326,6 +332,11 @@ struct TagsEdit::Impl
     {
         text_layout.clearLayout();
         text_layout.setText(currentText());
+        if (hasPreedit()) {
+            text_layout.setPreeditArea(cursor, preedit_text);
+        } else {
+            text_layout.setPreeditArea(-1, QString());
+        }
         text_layout.beginLayout();
         text_layout.createLine();
         text_layout.endLayout();
@@ -416,16 +427,29 @@ struct TagsEdit::Impl
 
     QVector<QTextLayout::FormatRange> formatting() const
     {
-        if (select_size == 0) {
-            return {};
+        QVector<QTextLayout::FormatRange> formats;
+        if (select_size > 0) {
+            QTextLayout::FormatRange selection;
+            selection.start = select_start;
+            selection.length = select_size;
+            selection.format.setBackground(ifce->palette().brush(QPalette::Highlight));
+            selection.format.setForeground(ifce->palette().brush(QPalette::HighlightedText));
+            formats.append(selection);
         }
 
-        QTextLayout::FormatRange selection;
-        selection.start = select_start;
-        selection.length = select_size;
-        selection.format.setBackground(ifce->palette().brush(QPalette::Highlight));
-        selection.format.setForeground(ifce->palette().brush(QPalette::HighlightedText));
-        return {selection};
+        if (hasPreedit()) {
+            if (preedit_formats.isEmpty()) {
+                QTextLayout::FormatRange preedit;
+                preedit.start = cursor;
+                preedit.length = preedit_text.size();
+                preedit.format.setFontUnderline(true);
+                formats.append(preedit);
+            } else {
+                formats.append(preedit_formats);
+            }
+        }
+
+        return formats;
     }
 
     bool hasSelection() const noexcept
@@ -477,9 +501,40 @@ struct TagsEdit::Impl
         cursor = pos;
     }
 
-    qreal cursorToX()
+    bool hasPreedit() const noexcept
     {
-        return text_layout.lineAt(0).cursorToX(cursor);
+        return !preedit_text.isEmpty();
+    }
+
+    void clearPreedit()
+    {
+        preedit_text.clear();
+        preedit_formats.clear();
+        preedit_cursor = 0;
+        preedit_cursor_visible = true;
+    }
+
+    int displayCursor() const noexcept
+    {
+        return cursor + (hasPreedit() ? preedit_cursor : 0);
+    }
+
+    qreal cursorToX() const
+    {
+        if (text_layout.lineCount() == 0) {
+            return 0;
+        }
+        return text_layout.lineAt(0).cursorToX(displayCursor());
+    }
+
+    QRect cursorRect() const
+    {
+        auto const& r = currentRect();
+        auto const fm = ifce->fontMetrics();
+        auto const x = r.left() + tag_inner.left() + qRound(cursorToX()) - ifce->horizontalScrollBar()->value();
+        auto const y = r.top() + ((r.height() - fm.height()) / 2) - ifce->verticalScrollBar()->value();
+        auto const topLeft = ifce->viewport()->mapTo(ifce, QPoint(x, y));
+        return QRect(topLeft, QSize(2, fm.height()));
     }
 
     void editPreviousTag()
@@ -576,6 +631,10 @@ struct TagsEdit::Impl
     bool cross_deleter;
     std::unique_ptr<QCompleter> completer;
     int hscroll{0};
+    QString preedit_text;
+    QVector<QTextLayout::FormatRange> preedit_formats;
+    int preedit_cursor{0};
+    bool preedit_cursor_visible{true};
 };
 
 TagsEdit::TagsEdit(QWidget* parent)
@@ -636,6 +695,7 @@ void TagsEdit::focusInEvent(QFocusEvent*)
 
 void TagsEdit::focusOutEvent(QFocusEvent*)
 {
+    impl->clearPreedit();
     impl->setCursorVisible(false);
     impl->updateDisplayText();
     impl->calcRects(impl->tags);
@@ -671,9 +731,9 @@ void TagsEdit::paintEvent(QPaintEvent*)
             &p, txt_p - QPointF(horizontalScrollBar()->value(), verticalScrollBar()->value()), formatting);
 
         // draw cursor
-        if (impl->blink_status) {
+        if (impl->blink_status && (!impl->hasPreedit() || impl->preedit_cursor_visible)) {
             impl->text_layout.drawCursor(
-                &p, txt_p - QPointF(horizontalScrollBar()->value(), verticalScrollBar()->value()), impl->cursor);
+                &p, txt_p - QPointF(horizontalScrollBar()->value(), verticalScrollBar()->value()), impl->displayCursor());
         }
 
         // tags
@@ -695,6 +755,10 @@ void TagsEdit::timerEvent(QTimerEvent* event)
 
 void TagsEdit::mousePressEvent(QMouseEvent* event)
 {
+    if (impl->hasPreedit()) {
+        QGuiApplication::inputMethod()->commit();
+    }
+
     bool found = false;
     for (int i = 0; i < impl->tags.size(); ++i) {
         if (impl->inCrossArea(i, event->pos())) {
@@ -854,6 +918,11 @@ void TagsEdit::keyPressEvent(QKeyEvent* event)
         case Qt::Key_Enter:
         case Qt::Key_Comma:
         case Qt::Key_Semicolon:
+            // Do not commit a tag while IME composition is in progress
+            if (impl->hasPreedit()) {
+                break;
+            }
+
             // If completer is visible, accept the selection or hide if no selection
             if (impl->completer->popup()->isVisible() && impl->completer->popup()->selectionModel()->hasSelection()) {
                 break;
@@ -892,8 +961,122 @@ void TagsEdit::keyPressEvent(QKeyEvent* event)
         impl->completer->complete();
 
         viewport()->update();
+        QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle | Qt::ImSurroundingText | Qt::ImCursorPosition
+                                               | Qt::ImAnchorPosition);
 
         emit tagsEdited();
+    }
+}
+
+void TagsEdit::inputMethodEvent(QInputMethodEvent* event)
+{
+    if (m_readOnly) {
+        event->ignore();
+        return;
+    }
+
+    bool textChanged = false;
+    bool hasCommitOrPreedit = !event->commitString().isEmpty() || !event->preeditString().isEmpty();
+
+    if (impl->hasSelection() && (hasCommitOrPreedit || event->replacementLength() > 0)) {
+        impl->removeSelection();
+        textChanged = true;
+    }
+
+    if (event->replacementLength() > 0) {
+        int start = qBound(0, impl->cursor + event->replacementStart(), impl->currentText().size());
+        int len = qMin(event->replacementLength(), impl->currentText().size() - start);
+        if (len > 0) {
+            impl->currentText().remove(start, len);
+            impl->cursor = start;
+            textChanged = true;
+        }
+    }
+
+    if (!event->commitString().isEmpty()) {
+        impl->currentText().insert(impl->cursor, event->commitString());
+        impl->cursor += event->commitString().size();
+        textChanged = true;
+    }
+
+    impl->clearPreedit();
+    impl->preedit_text = event->preeditString();
+    impl->preedit_cursor = impl->preedit_text.size();
+    impl->preedit_cursor_visible = true;
+
+    for (const auto& attr : event->attributes()) {
+        switch (attr.type) {
+        case QInputMethodEvent::TextFormat: {
+            QTextLayout::FormatRange range;
+            range.start = impl->cursor + attr.start;
+            range.length = attr.length;
+            range.format = attr.value.value<QTextCharFormat>();
+            impl->preedit_formats.append(range);
+            break;
+        }
+        case QInputMethodEvent::Cursor:
+            impl->preedit_cursor = qBound(0, attr.start, impl->preedit_text.size());
+            impl->preedit_cursor_visible = (attr.length != 0);
+            break;
+        case QInputMethodEvent::Selection: {
+            int anchor = qBound(0, attr.start, impl->currentText().size());
+            int pos = qBound(0, attr.start + attr.length, impl->currentText().size());
+            impl->moveCursor(anchor, false);
+            if (pos != anchor) {
+                impl->moveCursor(pos, true);
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    impl->updateDisplayText();
+    impl->calcRectsAndUpdateScrollRanges();
+    impl->ensureCursorIsVisibleV();
+    impl->ensureCursorIsVisibleH();
+    impl->updateCursorBlinking();
+
+    if (impl->hasPreedit()) {
+        impl->completer->popup()->hide();
+    } else if (textChanged) {
+        impl->completer->setCompletionPrefix(impl->currentText());
+        impl->completer->complete();
+    }
+
+    viewport()->update();
+    QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle | Qt::ImSurroundingText | Qt::ImCursorPosition
+                                           | Qt::ImAnchorPosition);
+
+    if (textChanged) {
+        emit tagsEdited();
+    }
+
+    event->accept();
+}
+
+QVariant TagsEdit::inputMethodQuery(Qt::InputMethodQuery query) const
+{
+    switch (query) {
+    case Qt::ImEnabled:
+        return !m_readOnly;
+    case Qt::ImCursorRectangle:
+        return impl->cursorRect();
+    case Qt::ImFont:
+        return font();
+    case Qt::ImCursorPosition:
+        return impl->cursor;
+    case Qt::ImAnchorPosition:
+        return impl->hasSelection()
+                   ? (impl->cursor == impl->select_start ? impl->select_start + impl->select_size : impl->select_start)
+                   : impl->cursor;
+    case Qt::ImSurroundingText:
+        return impl->currentText();
+    case Qt::ImCurrentSelection:
+        return impl->hasSelection() ? impl->currentText().mid(impl->select_start, impl->select_size) : QString();
+    default:
+        return QAbstractScrollArea::inputMethodQuery(query);
     }
 }
 
@@ -910,6 +1093,7 @@ void TagsEdit::completion(QStringList const& completions)
 void TagsEdit::tags(QStringList const& tags)
 {
     // Set to Default-state.
+    impl->clearPreedit();
     impl->editing_index = 0;
     QList<Tag> t{Tag()};
 
