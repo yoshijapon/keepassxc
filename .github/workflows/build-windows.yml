@@ -16,6 +16,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+
+      - name: Install Asciidoctor for offline docs (required by WiX MSI)
+        shell: pwsh
+        run: |
+          gem install asciidoctor --no-document
+
       - name: Install Qt 6
         uses: jurplel/install-qt-action@v4
         with:
@@ -47,7 +57,7 @@ jobs:
             -DCMAKE_PREFIX_PATH="$env:Qt6_DIR" `
             -DWITH_BUILD_QT=OFF `
             -DWITH_TESTS=OFF `
-            -DKPXC_FEATURE_DOCS=OFF `
+            -DKPXC_FEATURE_DOCS=ON `
             -DKEEPASSXC_BUILD_TYPE=Release
 
       - name: Build KeePassXC
@@ -58,11 +68,18 @@ jobs:
       - name: Package ZIP and MSI with CPack
         shell: pwsh
         run: |
-          # Ensure WiX Toolset v3 is on PATH for CPack WIX generator
           if ($env:WIX) {
             $env:PATH = "$env:WIX\bin;$env:PATH"
           }
           cpack --config build/CPackConfig.cmake -C Release -G "ZIP;WIX" -B build/packages
+          if ($LASTEXITCODE -ne 0) {
+            $wixLog = "build/packages/_CPack_Packages/win64/WIX/wix.log"
+            if (Test-Path $wixLog) {
+              Write-Host "=== wix.log ==="
+              Get-Content $wixLog
+            }
+            exit $LASTEXITCODE
+          }
           Get-ChildItem build/packages
 
       - name: Upload Windows ZIP and MSI artifacts
