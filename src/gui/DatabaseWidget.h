@@ -42,6 +42,7 @@ class QFile;
 class QMenu;
 class QSplitter;
 class QLabel;
+class QToolButton;
 class EntryPreviewWidget;
 class TagView;
 class ElidedLabel;
@@ -295,8 +296,12 @@ private slots:
     void reloadDatabaseFile(bool triggeredBySave);
     void restoreGroupEntryFocus(const QUuid& groupUuid, const QUuid& EntryUuid);
     void onConfigChanged(Config::ConfigKey key);
+    void selectAllEntries();
+    void selectRecycleBin();
+    void showRecycleBinContextMenu(const QPoint& pos);
 
 private:
+    void updateSidebarSelection();
     int addChildWidget(QWidget* w);
     void processAutoOpen();
     void openDatabaseFromEntry(const Entry* entry, bool inBackground = true);
@@ -321,6 +326,8 @@ private:
     QPointer<DatabaseOpenWidget> m_databaseOpenWidget;
     QPointer<GroupView> m_groupView;
     QPointer<TagView> m_tagView;
+    QPointer<QToolButton> m_allEntriesButton;
+    QPointer<QToolButton> m_recycleBinButton;
     QPointer<EntryView> m_entryView;
 
     QScopedPointer<Group> m_newGroup;

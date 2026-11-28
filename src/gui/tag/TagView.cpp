@@ -55,7 +55,7 @@ TagView::TagView(QWidget* parent)
 {
     setModel(m_model);
     setFrameStyle(QFrame::NoFrame);
-    setSelectionMode(QListView::ExtendedSelection);
+    setSelectionMode(QListView::SingleSelection);
     setSelectionBehavior(QListView::SelectRows);
     setContextMenuPolicy(Qt::CustomContextMenu);
     setItemDelegate(new TagItemDelegate(this));
@@ -67,7 +67,7 @@ void TagView::setDatabase(QSharedPointer<Database> db)
 {
     m_db = db;
     m_model->setDatabase(db);
-    setCurrentIndex(m_model->index(0));
+    selectionModel()->clearSelection();
 }
 
 void TagView::contextMenuRequested(const QPoint& pos)

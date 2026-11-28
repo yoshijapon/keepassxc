@@ -22,14 +22,17 @@
 #include <QBoxLayout>
 #include <QCheckBox>
 #include <QDesktopServices>
+#include <QFrame>
 #include <QHostInfo>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QSplitter>
 #include <QTextDocumentFragment>
 #include <QTextEdit>
+#include <QToolButton>
 
 #include "autotype/AutoType.h"
 #include "core/AsyncTask.h"
@@ -43,6 +46,7 @@
 #include "gui/EntryPreviewWidget.h"
 #include "gui/FileDialog.h"
 #include "gui/GuiTools.h"
+#include "gui/Icons.h"
 #include "gui/MainWindow.h"
 #include "gui/MergeDialog.h"
 #include "gui/MessageBox.h"
@@ -91,6 +95,8 @@ DatabaseWidget::DatabaseWidget(QSharedPointer<Database> db, QWidget* parent)
     , m_databaseOpenWidget(new DatabaseOpenWidget(this))
     , m_groupView(new GroupView(m_db.data(), this))
     , m_tagView(new TagView(this))
+    , m_allEntriesButton(new QToolButton(this))
+    , m_recycleBinButton(new QToolButton(this))
     , m_saveAttempts(0)
     , m_remoteSettings(new RemoteSettings(m_db, this))
     , m_entrySearcher(new EntrySearcher(false))
@@ -111,29 +117,60 @@ DatabaseWidget::DatabaseWidget(QSharedPointer<Database> db, QWidget* parent)
     hbox->addWidget(m_mainSplitter);
     m_mainWidget->setLayout(mainLayout);
 
-    // Setup searches and tags view and place under groups
+    // Setup simplified sidebar: All Entries, Tags, and Recycle Bin
+    m_groupView->hide();
+
+    m_allEntriesButton->setObjectName("allEntriesButton");
+    m_allEntriesButton->setText(tr("All Entries"));
+    m_allEntriesButton->setIcon(icons()->icon("database-search"));
+    m_allEntriesButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_allEntriesButton->setAutoRaise(true);
+    m_allEntriesButton->setCheckable(true);
+    m_allEntriesButton->setChecked(true);
+    m_allEntriesButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    connect(m_allEntriesButton, &QToolButton::clicked, this, &DatabaseWidget::selectAllEntries);
+
     m_tagView->setObjectName("tagView");
     m_tagView->setDatabase(m_db);
     connect(m_tagView, SIGNAL(activated(QModelIndex)), this, SLOT(filterByTag()));
     connect(m_tagView, SIGNAL(clicked(QModelIndex)), this, SLOT(filterByTag()));
 
+    m_recycleBinButton->setObjectName("recycleBinButton");
+    m_recycleBinButton->setText(tr("Recycle Bin"));
+    m_recycleBinButton->setIcon(icons()->icon("trash"));
+    m_recycleBinButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_recycleBinButton->setAutoRaise(true);
+    m_recycleBinButton->setCheckable(true);
+    m_recycleBinButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_recycleBinButton->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_recycleBinButton, &QToolButton::clicked, this, &DatabaseWidget::selectRecycleBin);
+    connect(m_recycleBinButton, &QToolButton::customContextMenuRequested, this, &DatabaseWidget::showRecycleBinContextMenu);
+
+    auto topSeparator = new QFrame();
+    topSeparator->setFrameShape(QFrame::HLine);
+    topSeparator->setFrameShadow(QFrame::Sunken);
+
+    auto bottomSeparator = new QFrame();
+    bottomSeparator->setFrameShape(QFrame::HLine);
+    bottomSeparator->setFrameShadow(QFrame::Sunken);
+
     auto tagsWidget = new QWidget();
     auto tagsLayout = new QVBoxLayout();
-    auto tagsTitle = new QLabel(tr("Searches and Tags"));
+    auto tagsTitle = new QLabel(tr("Tags"));
     tagsTitle->setProperty("title", true);
     tagsWidget->setObjectName("tagWidget");
     tagsWidget->setLayout(tagsLayout);
+    tagsLayout->addWidget(m_allEntriesButton);
+    tagsLayout->addWidget(topSeparator);
     tagsLayout->addWidget(tagsTitle);
-    tagsLayout->addWidget(m_tagView);
+    tagsLayout->addWidget(m_tagView, 1);
+    tagsLayout->addWidget(bottomSeparator);
+    tagsLayout->addWidget(m_recycleBinButton);
     tagsLayout->setContentsMargins(0, 0, 0, 0);
 
     m_groupSplitter->setOrientation(Qt::Vertical);
-    m_groupSplitter->setChildrenCollapsible(true);
-    m_groupSplitter->addWidget(m_groupView);
+    m_groupSplitter->setChildrenCollapsible(false);
     m_groupSplitter->addWidget(tagsWidget);
-    m_groupSplitter->setStretchFactor(0, 100);
-    m_groupSplitter->setStretchFactor(1, 0);
-    m_groupSplitter->setSizes({1, 1});
     // Initial visibility based on config value
     m_groupSplitter->setVisible(!config()->get(Config::GUI_HideGroupPanel).toBool());
 
@@ -788,10 +825,76 @@ void DatabaseWidget::filterByTag()
 {
     QStringList searchTerms;
     const auto selections = m_tagView->selectionModel()->selectedIndexes();
+    if (selections.isEmpty()) {
+        selectAllEntries();
+        return;
+    }
+
+    const QModelIndex selectedIndex = selections.first();
     for (const auto& index : selections) {
         searchTerms << index.data(Qt::UserRole).toString();
     }
+
+    // Ensure backing group is rootGroup so clearing search always returns to all entries
+    if (currentGroup() != m_db->rootGroup()) {
+        m_groupView->setCurrentGroup(m_db->rootGroup());
+        m_tagView->selectionModel()->select(selectedIndex, QItemSelectionModel::ClearAndSelect);
+    }
+
     emit requestSearch(searchTerms.join(" "));
+    updateSidebarSelection();
+}
+
+void DatabaseWidget::selectAllEntries()
+{
+    m_tagView->selectionModel()->clearSelection();
+    if (currentGroup() != m_db->rootGroup()) {
+        m_groupView->setCurrentGroup(m_db->rootGroup());
+    }
+    endSearch();
+    m_entryView->displayGroup(m_db->rootGroup());
+    updateSidebarSelection();
+}
+
+void DatabaseWidget::selectRecycleBin()
+{
+    m_tagView->selectionModel()->clearSelection();
+    endSearch();
+
+    if (auto* recycleBin = m_db->metadata()->recycleBin()) {
+        m_groupView->setCurrentGroup(recycleBin);
+        m_entryView->displayGroup(recycleBin);
+    } else {
+        m_entryView->displaySearch({});
+        m_searchingLabel->setVisible(false);
+    }
+
+    m_allEntriesButton->setChecked(false);
+    m_recycleBinButton->setChecked(true);
+}
+
+void DatabaseWidget::showRecycleBinContextMenu(const QPoint& pos)
+{
+    QMenu menu(this);
+    auto* emptyAction = menu.addAction(icons()->icon("group-empty-trash"), tr("Empty Recycle Bin"));
+    auto* recycleBin = m_db->metadata()->recycleBin();
+    emptyAction->setEnabled(recycleBin && (!recycleBin->entries().isEmpty() || !recycleBin->children().isEmpty()));
+    connect(emptyAction, &QAction::triggered, this, &DatabaseWidget::emptyRecycleBin);
+    menu.exec(m_recycleBinButton->mapToGlobal(pos));
+}
+
+void DatabaseWidget::updateSidebarSelection()
+{
+    if (isSearchActive()) {
+        m_allEntriesButton->setChecked(false);
+        m_recycleBinButton->setChecked(false);
+        return;
+    }
+
+    auto* recycleBin = m_db->metadata()->recycleBin();
+    bool inRecycleBin = recycleBin && currentGroup() == recycleBin;
+    m_allEntriesButton->setChecked(!inRecycleBin);
+    m_recycleBinButton->setChecked(inRecycleBin);
 }
 
 void DatabaseWidget::setTag(QAction* action)
@@ -1772,6 +1875,7 @@ void DatabaseWidget::search(const QString& searchtext)
     m_shareLabel->setVisible(false);
 
     emit searchModeActivated();
+    updateSidebarSelection();
 }
 
 void DatabaseWidget::saveSearch(const QString& searchtext)
@@ -1843,6 +1947,7 @@ void DatabaseWidget::onGroupChanged()
     }
 
     emit groupChanged();
+    updateSidebarSelection();
 }
 
 void DatabaseWidget::onDatabaseModified()
@@ -1921,6 +2026,7 @@ void DatabaseWidget::endSearch()
 
     // Tell the search widget to clear
     emit clearSearch();
+    updateSidebarSelection();
 }
 
 void DatabaseWidget::emitGroupContextMenuRequested(const QPoint& pos)

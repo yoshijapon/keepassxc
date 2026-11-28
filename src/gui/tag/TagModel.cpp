@@ -28,10 +28,6 @@
 TagModel::TagModel(QObject* parent)
     : QAbstractListModel(parent)
 {
-    m_defaultSearches << qMakePair(tr("Clear Search"), QString("")) << qMakePair(tr("All Entries"), QString("*"))
-                      << qMakePair(tr("Expired"), QString("is:expired"))
-                      << qMakePair(tr("Weak Passwords"), QString("is:weak"))
-                      << qMakePair(tr("TOTP Entries"), QString("has:totp"));
 }
 
 TagModel::~TagModel() = default;
@@ -59,14 +55,7 @@ void TagModel::updateTagList()
     beginResetModel();
     m_tagList.clear();
 
-    m_tagList << m_defaultSearches;
-
-    auto savedSearches = m_db->metadata()->savedSearches();
-    for (auto search : savedSearches.keys()) {
-        m_tagList << qMakePair(search, savedSearches[search].toString());
-    }
-
-    m_tagListStart = m_tagList.size();
+    m_tagListStart = 0;
     for (auto tag : m_db->tagList()) {
         auto escapedTag = tag;
         escapedTag.replace("\"", "\\\"");
